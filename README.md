@@ -4,49 +4,63 @@ Tests one hypothesis: **when a team enters the bonus, does scoring go up?**
 
 The idea was that a team in the penalty either plays softer to avoid fouling, or
 keeps its aggression and hands the opponent free throws — and that either branch
-should lift the total. It is a good hypothesis. It is also wrong, in both
-leagues, and this is the record of establishing that.
+should lift the total. It is a good hypothesis, with a mechanism behind it that
+is better than the one it was pitched with: free throws stop the clock, so a
+bonus foul ends a possession without spending any of the window it was scored
+in. Two separate channels, both pointing up.
+
+It is still wrong, in both leagues, and this is the record of establishing that.
 
 **Verdict: no threshold effect, NBA or men's college.** Scoring does rise with a
 team's foul count, smoothly and continuously, but *nothing happens at the
 threshold itself*. There is no moment to trade.
 
+| | effect at the threshold | 95% CI over the exposure left | rules out above |
+|---|---|---|---|
+| NBA, 5th foul, 601 games | −0.48 pts | [−1.18, +0.23] / 6 min of quarter | **0.23 points** |
+| college, 7th foul, 2,422 games | −0.26 pts | [−0.78, +0.26] / 10 min of half | **0.26 points** |
+
 ## Run it
 
 ```bash
-python3 nba_load.py 2024-25 2023-24      # NBA play-by-play into data/pbp.db
-python3 cbb_load.py 2025-11-03 2026-04-06   # men's college, from ESPN
-python3 calibrate.py nba                 # derive the bonus rule from the data
-python3 study.py nba                     # naive before/after (contaminated; see below)
-python3 rd.py nba                        # the two designs that actually work
+python3 nba_load.py 2024-25 2023-24          # NBA play-by-play into data/pbp.db
+python3 cbb_load.py 2025-11-03 2026-04-06    # men's college, from ESPN
+python3 ftstep.py cbb                        # find the threshold from free throws
+python3 calibrate.py nba                     # cross-check it against witnessed onsets
+python3 study.py nba                         # naive before/after (contaminated; see below)
+python3 rd.py nba                            # the two designs that actually work
+python3 power.py                             # what the null rules out
 ```
 
 `nba_api` is the only real dependency. Both loaders resume: a game already in
-the database is never re-fetched.
+the database is never re-fetched, so an interrupted pull picks up where it
+stopped.
 
 ## The rules are measured, not quoted
 
 Which fouls count toward a period total, and which foul puts a team in the
 penalty, differ by league and change between seasons. Rather than hardcode a
-rule, derive it: the share of a team's *n*th foul that produces free throws
-steps sharply at the threshold, because below it only shooting fouls shoot and
-above it everything does.
+rule, derive it: below the threshold only shooting fouls shoot, at or above it
+every common foul does, so the share of a team's *n*th foul that draws free
+throws steps hard exactly where the rule bites.
 
 | nth team foul | NBA → FTs | college → FTs |
 |---|---|---|
-| 1–4 | 57–60% | 42–45% |
-| 5 | **98.8%** | 44% |
-| 6 | 99.1% | 46% |
-| 7 | 98.9% | **85.7%** |
-| 8–10 | 98–100% | 86–90% |
+| 1–4 | 57–60% | 43–45% |
+| 5 | **98.8%** | 43.2% |
+| 6 | 99.1% | 45.8% |
+| 7 | 98.9% | **86.1%** |
+| 8–10 | 98–100% | 87–91% |
 
-So the NBA penalty starts on the **5th** team foul and men's college on the
-**7th** — meaning college still runs the 7th-foul 1-and-1; it was not replaced
-by a fifth-foul double bonus. Worth knowing before trusting any secondhand
-summary of the rule.
+The college step is +40.3 percentage points on 7,238 fouls. So the NBA penalty
+starts on the **5th** team foul and men's college on the **7th** — meaning
+college still runs the 7th-foul 1-and-1; it was not replaced by a fifth-foul
+double bonus. Worth knowing before trusting any secondhand summary of the rule.
 
-Cross-checked a second way, against *witnessed* onsets — a non-shooting
-defensive foul that produced free throws is proof the penalty was live:
+This diagnostic needs no foul typing at all, which is why it is the method of
+record. Cross-checked a second way for the NBA, against *witnessed* onsets — a
+non-shooting defensive foul that produced free throws is proof the penalty was
+live:
 
 | fouls standing before the first witness | share of NBA periods |
 |---|---|
@@ -72,7 +86,8 @@ Anchoring on a team's *n*th foul selects the foul-densest stretch of the period
 — that is how they got to the *n*th foul. Foul rate then mean-reverts by a
 factor of three, and scoring follows it down. The placebo moves most of the way
 with the treatment, which is the tell: this is regression to the mean, not a
-rule.
+rule. Without that placebo this project ships a confident, backwards finding at
+t = −10.
 
 ## Two designs that separate the rule from the state
 
@@ -82,16 +97,18 @@ The rule is not: nothing changes at the 4th foul and everything changes at the
 
 | nth foul | NBA pts/min | college pts/min |
 |---|---|---|
-| thr−3 | 4.53 | 3.64 |
-| thr−2 | 4.54 | 3.74 |
-| thr−1 | 4.71 | 3.82 |
-| **threshold** | **4.63** | **3.82** |
-| +1 | 4.79 | 3.85 |
-| +2 | 5.02 | 4.11 |
+| thr−3 | 4.53 | 3.57 |
+| thr−2 | 4.54 | 3.64 |
+| thr−1 | 4.71 | 3.78 |
+| **threshold** | **4.63** | **3.76** |
+| +1 | 4.79 | 3.77 |
+| +2 | 5.02 | 3.93 |
 
 Smooth, rising, no break where the rule bites. Extrapolating the pre-threshold
-trend: NBA −0.17 pts/min at the break, college −0.09. Threshold against the
-foul just below it: NBA −0.08 pts/min (t = −1.64), college −0.00 (t = −0.08).
+trend: NBA −0.17 pts/min at the break, college −0.13. Threshold against the foul
+just below it: NBA −0.08 pts/min (t = −1.64), college −0.03 (t = −1.46). Both
+lean very slightly negative, neither reaches significance, and both are far too
+small to matter.
 
 **Design 2 — stratified on the foul total.** Split each period into minute bins
 and compare bins where the fouls so far are *concentrated* on one team (so it is
@@ -99,24 +116,21 @@ in the penalty) against bins with the same total *spread* across both teams (so
 neither is). Six fouls as 5–1 means penalty; as 3–3 it does not. Period, clock
 and foul count all held fixed.
 
-| | effect | t |
-|---|---|---|
-| NBA | +0.08 pts/min | −0.30 |
-| college | −0.06 pts/min | −0.41 |
+| | effect | t | bins |
+|---|---|---|---|
+| NBA | +0.08 pts/min | −0.30 | 5,807 |
+| college | −0.04 pts/min | −0.82 | 23,210 |
 
 ## How big an effect this rules out
 
-A null is only worth something with the interval attached.
+A null is only worth something with the interval attached. Both leagues now
+exclude anything above about a quarter of a point over the whole remaining
+exposure — far below the ~1¢ round trip a Polymarket position costs, and below
+the granularity a total is even quoted in.
 
-| | point estimate | 95% CI | exposure | ruled out above |
-|---|---|---|---|---|
-| NBA, foul #5 vs #4 | −0.48 pts | [−1.18, +0.23] | 6 min of quarter | **0.2 points** |
-| college, #7 vs #6 | +0.19 pts | [−0.92, +1.30] | 10 min of half | **1.3 points** |
-
-The NBA is settled: nothing above a quarter of a point. College is not quite as
-tight — a ~1 point effect on a half still fits inside the interval — and that
-bound is from 436 games. The full season is ~5,000, which should shrink it to
-about ±0.4 points. Worth finishing before closing the book on college.
+College got there the honest way: the first pass, on 436 games, could only rule
+out 1.3 points, which was not tight enough to close the question. 2,422 games
+brought it to 0.26.
 
 ## What this means for betting it
 
@@ -136,6 +150,9 @@ Related, from `poly_bot`: a free ESPN feed arrives ~45s after the play's own
 wallclock and the book has already moved in 15 of 15 cases. That killed the
 reaction trade. This kills the state trade, by a different route — not "we are
 too slow" but "there is nothing to be fast about."
+
+No shadow logging was built. It answers "is the edge priced?", and that question
+needs an edge first.
 
 ## Things worth knowing
 
@@ -159,13 +176,14 @@ and zero missed across four games; a trip that went 1-of-2 shows one row and its
 partner is simply absent. College rows also say only `"made Free Throw."` with no
 "1 of 2", so the number *awarded* is unrecoverable — which is why the
 double-bonus transition at the 10th foul is invisible here, while the NBA's is
-not.
+not. It also means the college free-throw step tops out near 87% rather than the
+NBA's 99%: a trip where everything missed leaves no trace at all.
 
 **Every college foul is typed `PersonalFoul`.** No shooting / loose ball /
 offensive distinction, so a shooting foul and a bonus foul look identical. The
 witness method needs that distinction and degrades badly without it: 36% of
-"onsets" fired on a team's first foul of the half. The free-throw-rate step
-above replaced it, and needs no such distinction.
+"onsets" fired on a team's first foul of the half. `ftstep.py` replaced it and
+needs no such distinction.
 
 **cbbpy is broken** against ESPN as it stands (2.1.2): empty frames for dates
 with 132 D1 games. The loader talks to ESPN directly.
@@ -173,6 +191,10 @@ with 132 D1 games. The loader talks to ESPN directly.
 **Homebrew Python ships no CA bundle for `urllib`**, so every HTTPS call through
 the stdlib fails verification while `requests`-based libraries in the same venv
 work. `live_feeds._ssl_context()` borrows certifi's.
+
+**stats.nba.com stalls** on long pulls — read timeouts that retries do not
+clear. The NBA sample stopped at 601 games for this reason. It did not matter:
+601 games already bound the effect below a quarter point.
 
 ## Files
 
@@ -182,7 +204,9 @@ work. `live_feeds._ssl_context()` borrows certifi's.
 | `nba_load.py` | NBA play-by-play via `nba_api`, paced and resumable |
 | `cbb_load.py` | Men's college play-by-play, straight from ESPN |
 | `bonus.py` | Foul counting, penalty onsets, score lookup |
-| `calibrate.py` | Derives the bonus rule and prints the comparison |
+| `ftstep.py` | Finds the threshold from the free-throw rate by foul number |
+| `calibrate.py` | Cross-checks it against witnessed onsets |
 | `study.py` | Naive before/after, kept because its placebo is the lesson |
 | `rd.py` | The two designs that separate the rule from the state |
+| `power.py` | The interval: how big an effect the null rules out |
 | `live_feeds.py`, `wsclient.py`, `polymarket.py`, `db.py` | From `poly_bot`, unchanged except the SSL fix |
