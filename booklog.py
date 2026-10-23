@@ -24,6 +24,7 @@ import argparse
 import collections
 import datetime as dt
 import json
+import os
 import re
 import sqlite3
 import statistics
@@ -64,6 +65,10 @@ LINE = re.compile(r"(\d+\.?\d*)\s*$")
 
 
 def connect(path=DB):
+    # Works on a machine that has only these three files and a Python.
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
     conn = sqlite3.connect(path, timeout=60)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
