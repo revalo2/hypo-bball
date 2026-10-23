@@ -1,0 +1,21 @@
+
+open nba events: 100   market types: 27
+
+type                                n priced   spread   $ at touch    $ top 5
+moneyline                          46      8     1.0c $     19,198 $  161,298
+totals                            206      8     1.0c $      3,384 $   50,018
+spreads                           186      8     1.0c $      2,602 $   71,405
+first_half_totals                  70      8     2.0c $         74 $    5,367
+first_half_moneyline               12      8     3.0c $          7 $    3,331
+q1_totals                          42      8     3.5c $         16 $    1,131
+q4_totals                          61      8     9.5c $         10 $    1,076
+team_totals                       231      8     5.5c $         17 $      585
+basketball_game_race_to_points    138      8    90.5c $          1 $       99
+basketball_odd_even                46      8    94.0c $          1 $       32
+
+most liquid game totals:
+   Bulls vs. Bucks: O/U 240.5                                   start=2026-10-23 20:00 liq=$228,906
+   Knicks vs. Celtics: O/U 221.5                                start=2026-10-23 23:00 liq=$217,379
+   Bulls vs. Bucks: O/U 239.5                                   start=2026-10-23 20:00 liq=$203,831
+   Mavericks vs. Pacers: O/U 238.5                              start=2026-10-23 23:00 liq=$200,426
+   Bulls vs. Bucks: O/U 238.5                                   start=2026-10-23 20:00 liq=$199,619
