@@ -18,6 +18,28 @@ OP_CONT, OP_TEXT, OP_BIN = 0x0, 0x1, 0x2
 OP_CLOSE, OP_PING, OP_PONG = 0x8, 0x9, 0xA
 
 
+_SSL_CTX = None
+
+
+def _ssl_context():
+    """A context with a real CA bundle.
+
+    Homebrew's Python ships no root certificates, so the TLS handshake here
+    fails verification even though `requests`-based libraries in the same venv
+    work -- they carry certifi. poly_bot never hit this because it ran on
+    /usr/bin/python3, which has the system roots. Borrow certifi's bundle when
+    it is installed and fall back to the default otherwise.
+    """
+    global _SSL_CTX
+    if _SSL_CTX is None:
+        try:
+            import certifi
+            _SSL_CTX = ssl.create_default_context(cafile=certifi.where())
+        except Exception:
+            _SSL_CTX = ssl.create_default_context()
+    return _SSL_CTX
+
+
 class WebSocketError(Exception):
     pass
 
@@ -33,8 +55,7 @@ class WebSocket:
 
         raw = socket.create_connection((u.hostname, port), timeout=timeout)
         if secure:
-            ctx = ssl.create_default_context()
-            self.sock = ctx.wrap_socket(raw, server_hostname=u.hostname)
+            self.sock = _ssl_context().wrap_socket(raw, server_hostname=u.hostname)
         else:
             self.sock = raw
 
