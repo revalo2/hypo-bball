@@ -10,6 +10,8 @@ bonus foul ends a possession without spending any of the window it was scored
 in. Two separate channels, both pointing up.
 
 **Verdict: scoring does not go up. The hypothesis is dead in both leagues.**
+And separately: the venue could not have taken the bet anyway. See
+[the venue section](#the-venue-cannot-take-the-bet-either-market_probepy-booklogpy).
 
 Scoring rises with a team's foul count, smoothly and continuously, but nothing
 steps at the threshold. If anything the threshold is very slightly *negative* —
@@ -171,8 +173,37 @@ wallclock and the book has already moved in 15 of 15 cases. That killed the
 reaction trade. This kills the state trade, by a different route — not "we are
 too slow" but "there is nothing to be fast about."
 
-No shadow logging was built. It answers "is the edge priced?", and that question
-needs an edge first.
+## The venue cannot take the bet either (market_probe.py, booklog.py)
+
+Worth checking before any of the above, and checked after: can you trade these
+markets at all? Priced pre-game, Polymarket's NBA books look fine. Recorded
+live across a full 12-game slate -- 4.25 million quotes, every game captured in
+both states -- they do not.
+
+| market | pre-game | live |
+|---|---|---|
+| full-game totals | 1.0c, $784 at touch | **4.0c, $36** |
+| moneyline | 1.0c, $28,940 | 1.0c, **$162** |
+| half totals | 3.5c, $47 | 10.0c, $11 |
+| Q1 totals | 6.0c, $20 | **51.0c**, $5 |
+| Q4 totals | 11.0c, $18 | 49.5c, $7 |
+
+The market that looks real pre-game stops being real once the ball is up: the
+full-game total quadruples in width and loses 95% of its depth, and moneyline
+depth falls 178-fold while keeping its 1c touch, which is how a book can look
+healthy and be untradeable at the same time. A 4c round trip needs a 4+ point
+edge on a 230-point total just to break even, in $36 clips.
+
+So live betting on this venue is structurally dead, independent of any signal.
+That is the most portable thing this project found, and it cost one evening:
+**price the market before building the model, not after.** Both the bonus idea
+and a within-period signal of any kind would have died here on market structure
+alone, whatever the measurement had said.
+
+The one door this leaves open is pre-game, where depth is 500x better and the
+60-second price-history limit stops mattering. Different problem entirely --
+forecast a closing line rather than react to a game -- and the most efficient
+market there is.
 
 ## Things worth knowing
 
@@ -231,4 +262,6 @@ season at 6,250 games is where the precision came from anyway.
 | `rd.py` | The two designs that separate the rule from the state |
 | `power.py` | The interval: how big an effect the null rules out |
 | `cluster.py` | Design 1 again, one observation per game |
+| `market_probe.py` | Prices every open market type off the real order book |
+| `booklog.py` | Records books and game state live; pre-game against in-game |
 | `live_feeds.py`, `wsclient.py`, `polymarket.py`, `db.py` | From `poly_bot`, unchanged except the SSL fix |
