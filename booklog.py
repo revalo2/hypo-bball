@@ -219,17 +219,23 @@ def _int(v):
         return None
 
 
-def analyze(session_id=None):
-    """Pre-game against in-game, by market type."""
+def analyze(session_id=None, min_quotes=20):
+    """Pre-game against in-game, by market type.
+
+    Balanced per game: each game's own median first, then the median across
+    games. Medianing raw quote events instead would let one churning book
+    dominate, and in-game books churn far harder than pre-game ones -- 258k
+    in-game total quotes against 38k pre-game in the first session. That bias
+    reported in-game full-game totals at 3.0c when the balanced figure is 4.0c,
+    and it would get worse the more one-sided the traffic.
+    """
     conn = connect()
     if session_id is None:
-        row = conn.execute("SELECT MAX(id) FROM session").fetchone()
-        session_id = row[0]
+        session_id = (conn.execute("SELECT MAX(id) FROM session").fetchone() or [None])[0]
     if not session_id:
         print("no sessions recorded")
         return
 
-    # Label each quote by the game's status at the nearest state poll.
     states = collections.defaultdict(list)
     for r in conn.execute("SELECT game_key, ts, status FROM state WHERE session_id=? "
                           "ORDER BY ts", (session_id,)):
@@ -244,27 +250,34 @@ def analyze(session_id=None):
                 break
         return best
 
-    buckets = collections.defaultdict(lambda: collections.defaultdict(list))
+    cell = collections.defaultdict(list)
     n = 0
     for r in conn.execute("SELECT * FROM quote WHERE session_id=?", (session_id,)):
         st = status_at(r["game_key"], r["ts"])
         if st not in ("pre", "in"):
             continue
-        buckets[r["market_type"]][st].append((r["spread_c"],
-                                              min(r["bid_usd"], r["ask_usd"])))
+        cell[(r["game_key"], r["market_type"], st)].append(
+            (r["spread_c"], min(r["bid_usd"], r["ask_usd"])))
         n += 1
 
-    print(f"session {session_id}: {n} labelled quotes\n")
-    print(f"{'type':<22s} {'state':<5s} {'quotes':>7s} {'med spread':>11s} "
-          f"{'med $ touch':>12s}")
+    per_market = collections.defaultdict(lambda: collections.defaultdict(list))
+    for (_gk, t, st), rows in cell.items():
+        if len(rows) < min_quotes:
+            continue
+        per_market[t][st].append((statistics.median(s for s, _ in rows),
+                                  statistics.median(d for _, d in rows)))
+
+    print(f"session {session_id}: {n} labelled quotes, "
+          f"balanced across games\n")
+    print(f"{'type':<22s} {'state':<5s} {'games':>6s} {'spread':>8s} {'$ at touch':>11s}")
     for t in WANT:
         for st in ("pre", "in"):
-            rows = buckets[t].get(st) or []
+            rows = per_market[t].get(st) or []
             if not rows:
                 continue
-            print(f"{t:<22s} {st:<5s} {len(rows):>7d} "
-                  f"{statistics.median(s for s, _ in rows):>10.1f}c "
-                  f"${statistics.median(d for _, d in rows):>11,.0f}")
+            print(f"{t:<22s} {st:<5s} {len(rows):>6d} "
+                  f"{statistics.median(s for s, _ in rows):>7.1f}c "
+                  f"${statistics.median(d for _, d in rows):>10,.0f}")
         print()
 
 
