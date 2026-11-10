@@ -281,15 +281,94 @@ def analyze(session_id=None, min_quotes=20):
         print()
 
 
+def depth_profile(session_id=None, min_quotes=20):
+    """Live depth conditioned on score margin and on price.
+
+    The flat in-game median hides the thing that matters for any buy-the-dip
+    idea: whether liquidity shows up when a game swings. It does not. Depth
+    falls as the deficit grows, and falls much harder as the price gets cheap,
+    so the trade you most want to make is the one you can least place. The
+    spread stays 1.0c throughout, which is why this has to be measured as
+    dollars at the touch rather than width.
+    """
+    conn = connect()
+    if session_id is None:
+        session_id = (conn.execute("SELECT MAX(id) FROM session").fetchone() or [None])[0]
+    if not session_id:
+        print("no sessions recorded")
+        return
+
+    st = collections.defaultdict(list)
+    for r in conn.execute("SELECT game_key, ts, status, home_score, away_score "
+                          "FROM state WHERE session_id=? ORDER BY ts", (session_id,)):
+        st[r["game_key"]].append((r["ts"], r["status"], r["home_score"], r["away_score"]))
+
+    def state_at(gk, ts):
+        best = None
+        for row in st.get(gk, []):
+            if row[0] <= ts + 10:
+                best = row
+            else:
+                break
+        return best
+
+    def margin_bucket(m):
+        a = abs(m)
+        return "0-5" if a <= 5 else "6-11" if a <= 11 else "12-19" if a <= 19 else "20+"
+
+    def price_bucket(mid):
+        for hi, label in ((.15, "<0.15"), (.30, "0.15-0.30"), (.70, "0.30-0.70"),
+                          (.85, "0.70-0.85")):
+            if mid < hi:
+                return label
+        return ">=0.85"
+
+    by_margin = collections.defaultdict(lambda: collections.defaultdict(list))
+    by_price = collections.defaultdict(list)
+    n = 0
+    for r in conn.execute("SELECT * FROM quote WHERE session_id=? "
+                          "AND market_type='moneyline'", (session_id,)):
+        s = state_at(r["game_key"], r["ts"])
+        if not s or s[1] != "in" or s[2] is None or s[3] is None:
+            continue
+        touch = min(r["bid_usd"], r["ask_usd"])
+        by_margin[margin_bucket(s[2] - s[3])][r["game_key"]].append((r["spread_c"], touch))
+        by_price[price_bucket((r["bid"] + r["ask"]) / 2)].append((r["spread_c"], touch))
+        n += 1
+
+    print(f"in-game moneyline quotes with score state: {n:,}\n")
+    print("BY SCORE MARGIN -- a buy-the-dip trigger lives at 12+")
+    print(f"{'|margin|':<11s} {'games':>6s} {'spread':>8s} {'$ at touch':>11s}")
+    for b in ("0-5", "6-11", "12-19", "20+"):
+        games = [(statistics.median(x for x, _ in v), statistics.median(d for _, d in v))
+                 for v in by_margin.get(b, {}).values() if len(v) >= min_quotes]
+        if games:
+            print(f"{b:<11s} {len(games):>6d} "
+                  f"{statistics.median(x for x, _ in games):>7.1f}c "
+                  f"${statistics.median(d for _, d in games):>10,.0f}")
+
+    print("\nBY PRICE -- buying a dip means buying a cheap token")
+    print(f"{'mid':<12s} {'quotes':>9s} {'spread':>8s} {'$ at touch':>11s}")
+    for b in ("<0.15", "0.15-0.30", "0.30-0.70", "0.70-0.85", ">=0.85"):
+        v = by_price.get(b) or []
+        if len(v) >= 50:
+            print(f"{b:<12s} {len(v):>9,d} "
+                  f"{statistics.median(x for x, _ in v):>7.1f}c "
+                  f"${statistics.median(d for _, d in v):>10,.0f}")
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--minutes", type=float, default=300)
     ap.add_argument("--analyze", action="store_true")
     ap.add_argument("--session", type=int)
     ap.add_argument("--discover", action="store_true")
+    ap.add_argument("--depth", action="store_true")
     a = ap.parse_args()
     if a.analyze:
         analyze(a.session)
+    elif a.depth:
+        depth_profile(a.session)
     elif a.discover:
         w, g = discover()
         print(f"matched {len({x['game_key'] for x in w})} games, {len(w)} tokens")
