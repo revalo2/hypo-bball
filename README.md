@@ -257,6 +257,22 @@ Polymarket US), so if a gap opens it can be taken at size. The open question is
 whether one ever opens, and whether it lasts longer than one 15s poll. That
 needs a full slate recorded through tip-off, which is what `--record` is for.
 
+**Recording without a laptop.** `.github/workflows/record-slate.yml` runs the
+recorder on GitHub's machines. Five triggers a day (16:37–23:37 UTC) each run
+a ~30s pre-check (`scan.py --gate 120`) and record only if a game tips within
+two hours or is in progress. The recording stops when every game on the slate
+is 3h past tip, and a slate that outlasts the 6h job limit continues in a
+second job. Recordings come back as run artifacts (kept 90 days):
+
+```bash
+gh run download -R revalo2/hypo-bball --pattern 'arb-*' -D data/ci
+python3 scan.py --analyze --db data/ci/*/*.db
+```
+
+A slate costs roughly 7–10 runner-hours, so a private repo's free 2,000
+minutes a month cover about three or four slates. `gh workflow disable
+record-slate.yml` stops it once there is enough data.
+
 **What the pair does not protect against:** a game cancelled outright settles
 at a "fair price" on both venues, not $1, and their wording differs. Capital
 sits on both venues until settlement. Kalshi rounds fills to your balance

@@ -6,3 +6,4 @@ data/*.db
 data/cache/
 logs/*.log
 models/*.joblib
+data/ci/
