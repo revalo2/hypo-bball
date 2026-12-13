@@ -205,6 +205,71 @@ The one door this leaves open is pre-game, where depth is 500x better and the
 forecast a closing line rather than react to a game -- and the most efficient
 market there is.
 
+## Cross-venue arbitrage: Kalshi vs Polymarket US (scan.py)
+
+Next question, priced before anything gets built on it: do two regulated
+venues ever disagree on the same NBA game by more than their fees? Hold one
+contract on each team across the two and the pair pays exactly $1, since there
+is no draw and both venues count overtime. If it costs less than that after
+fees, that's an arb.
+
+```bash
+python3 test_arb.py                          # the math, against hand-worked cases
+python3 scan.py                              # one snapshot of every matched game
+python3 scan.py --record --minutes 720       # record to data/arb.db
+python3 scan.py --analyze                    # gaps, executable episodes, durations
+```
+
+**Why these two venues.** The arb has to be legal for a trader in Texas, 18+.
+Sports betting is illegal in Texas, so no sportsbook can be a leg. Kalshi and
+Polymarket US are CFTC-regulated and open there. The other apps that offer
+game picks mostly can't be a separate leg: they're front ends for someone
+else's exchange or clearing firm (Underdog → Crypto.com's CDNA; DraftKings
+Predictions → CME and CDNA contracts so far; Onyx → Polymarket partnership
+and Payward clearing), and two apps on the same exchange share one book. None
+of them publishes a book feed. ProphetX runs its own exchange and has a market
+data API, but its keys are issued by email, so it is not wired in yet.
+`venues.VENUES` is where it would go.
+
+**Polymarket US, not Polymarket.** `gateway.polymarket.us` is a separate
+exchange from the `clob.polymarket.com` books recorded above, and the
+international one can't be traded from the US. Its gateway is public for
+events and books; `api.polymarket.us` wants keys and is not needed.
+
+**Each venue lays out the same game differently.** Kalshi lists one market
+per team, and its book holds only bids. "Celtics win" can be bought as YES on
+BOS (lifting the NO bids) or NO on BKN (lifting the YES bids), so both go into
+one ladder. Polymarket US lists one market per game with a `long` team. Buying
+the other team means selling long at 1 − bid. Both venues key games by the
+ET date with the away team first. Five team codes differ (GS, NO, NY, PHO, SA).
+
+**Fees decide it.** Both charge the taker θ·p·(1−p) per contract. Kalshi's
+θ is 0.07 on sports series. Polymarket US is tiered on 30-day taker volume,
+from 0.095 under $10k down to 0.0695 at $250k. Defaults are the new-account
+rates; `--theta-kalshi` / `--theta-pmus` override them, and raw ladders are
+stored so the analysis can be redone at other rates. At a 50/50 game a
+new account pays about 4c a pair, so a 1c disagreement is nowhere near enough.
+
+**First read, 17 games pre-game, 13 Dec:** the two venues agreed to within a
+cent at the touch on every game. The best pair was still 2.4c short of an arb
+after fees. Depth is real on both sides ($10k–$150k at the touch on
+Polymarket US), so if a gap opens it can be taken at size. The open question is
+whether one ever opens, and whether it lasts longer than one 15s poll. That
+needs a full slate recorded through tip-off, which is what `--record` is for.
+
+**What the pair does not protect against:** a game cancelled outright settles
+at a "fair price" on both venues, not $1, and their wording differs. Capital
+sits on both venues until settlement. Kalshi rounds fills to your balance
+precision.
+
+**Sportsbook lines as a reference only (odds.py).** With `ODDS_API_KEY` set
+(the-odds-api.com, free tier 500 credits/month, 2 per pull), the recorder
+de-vigs the books, using Pinnacle where quoted and the median otherwise, and
+the analysis reports how often a venue's all-in ask sits below that fair
+price. That is a one-legged value bet, which can lose, and it is reported
+separately from the arb for that reason. The parsing is tested against a fixture
+in the API's documented shape. It hasn't been run against the live API yet.
+
 ## Things worth knowing
 
 **`actionNumber` is not unique** in NBA play-by-play v3 — 544 distinct values
@@ -264,4 +329,9 @@ season at 6,250 games is where the precision came from anyway.
 | `cluster.py` | Design 1 again, one observation per game |
 | `market_probe.py` | Prices every open market type off the real order book |
 | `booklog.py` | Records books and game state live; pre-game against in-game |
+| `venues.py` | Kalshi and Polymarket US NBA moneyline books, one shape for both |
+| `arb.py` | Taker fees and the depth walk that sizes a two-leg arb |
+| `odds.py` | Sportsbook lines, de-vigged, as a fair-value reference |
+| `scan.py` | Snapshot, record and analyze cross-venue gaps |
+| `test_arb.py` | The arb math and odds parsing against hand-worked cases |
 | `live_feeds.py`, `wsclient.py`, `polymarket.py`, `db.py` | From `poly_bot`, unchanged except the SSL fix |
