@@ -1,0 +1,85 @@
+# Record Kalshi + Polymarket US NBA books through each night's slate, on
+# GitHub's machines, so no laptop has to stay awake. Read-only: public
+# endpoints, no exchange keys, no orders.
+#
+# Several triggers a day, because tip-off ranges from noon to 7:30pm ET. Each
+# one runs a ~30s pre-check and records only if a game tips within two hours
+# or is in progress; otherwise it exits (billed as 1 minute). A running
+# recording holds the concurrency group, so later triggers wait and then find
+# the slate over. A job may run at most 6h, so a long slate continues in a
+# second job.
+#
+# Recordings come back as run artifacts, not commits (several MB per night):
+#   gh run download --pattern 'arb-*' -D data/ci
+#   python3 scan.py --analyze --db data/ci/*/*.db
+
+name: record-slate
+
+on:
+  schedule:
+    # 16:37-23:37 UTC = 11:37am-6:37pm ET in winter (an hour later in summer).
+    # Off the hour because GitHub delays top-of-hour schedules the most.
+    - cron: "37 16,18,20,22,23 * * *"
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: "Max minutes for the first job (340 fits the 6h limit)"
+        default: "340"
+      force:
+        description: "Record even if no game is near tip-off (for testing)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: record-slate
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    outputs:
+      status: ${{ steps.rec.outputs.status }}
+      date: ${{ steps.gate.outputs.date }}
+    env:
+      ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}   # optional; empty means arb only
+    steps:
+      - uses: actions/checkout@v4
+      - id: gate
+        run: python3 scan.py --gate 120
+      - id: rec
+        if: steps.gate.outputs.go == 'true' || inputs.force
+        run: >
+          python3 -u scan.py --record --slate ${{ steps.gate.outputs.date }}
+          --minutes ${{ inputs.minutes || '340' }}
+          --db data/arb-${{ steps.gate.outputs.date }}-1.db
+      - if: always() && steps.rec.outcome != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: arb-${{ steps.gate.outputs.date }}-${{ github.run_id }}-1
+          path: data/*.db
+          retention-days: 90
+
+  # Slates that outlast one job: carry on with the same date.
+  continue:
+    needs: record
+    if: needs.record.outputs.status == 'time' && !inputs.force
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    env:
+      ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: rec
+        run: >
+          python3 -u scan.py --record --slate ${{ needs.record.outputs.date }}
+          --minutes 340 --db data/arb-${{ needs.record.outputs.date }}-2.db
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: arb-${{ needs.record.outputs.date }}-${{ github.run_id }}-2
+          path: data/*.db
+          retention-days: 90
