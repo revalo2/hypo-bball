@@ -2,11 +2,12 @@
 # GitHub's machines, so no laptop has to stay awake. Read-only: public
 # endpoints, no exchange keys, no orders.
 #
-# Several triggers a day, because tip-off ranges from noon to 7:30pm ET. Each
-# one runs a ~30s pre-check and records only if a game tips within two hours
-# or is in progress; otherwise it exits (billed as 1 minute). A running
-# recording holds the concurrency group, so later triggers wait and then find
-# the slate over. A job may run at most 6h, so a long slate continues in a
+# A trigger every hour from 10am to 11pm ET, because GitHub drops scheduled
+# runs without warning (on 13-14 Dec 2026 it fired one of ten). Each runs a
+# ~30s pre-check and records only if a game tips within two hours or is in
+# progress, and no recording of that date exists yet; otherwise it exits. A
+# running recording holds the concurrency group, so later triggers wait and
+# then find the artifact. A job may run at most 6h, so a long slate continues in a
 # second job.
 #
 # Recordings come back as run artifacts, not commits (several MB per night):
@@ -17,9 +18,9 @@ name: record-slate
 
 on:
   schedule:
-    # 16:37-23:37 UTC = 11:37am-6:37pm ET in winter (an hour later in summer).
-    # Off the hour because GitHub delays top-of-hour schedules the most.
-    - cron: "37 16,18,20,22,23 * * *"
+    # 15:17-04:17 UTC = 10:17am-11:17pm ET in winter (an hour later in
+    # summer). Off the hour because GitHub delays top-of-hour schedules most.
+    - cron: "17 0-4,15-23 * * *"
   workflow_dispatch:
     inputs:
       minutes:
@@ -36,6 +37,7 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read      # to see whether tonight is already recorded
 
 jobs:
   record:
@@ -50,8 +52,17 @@ jobs:
       - uses: actions/checkout@v4
       - id: gate
         run: python3 scan.py --gate 120
+      - id: seen
+        if: steps.gate.outputs.go == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          n=$(gh api --paginate "repos/${{ github.repository }}/actions/artifacts?per_page=100" \
+                --jq '.artifacts[] | select(.name | startswith("arb-${{ steps.gate.outputs.date }}-")) | .name' | wc -l)
+          echo "recordings of ${{ steps.gate.outputs.date }} so far: $n"
+          echo "n=$n" >> "$GITHUB_OUTPUT"
       - id: rec
-        if: steps.gate.outputs.go == 'true' || inputs.force
+        if: (steps.gate.outputs.go == 'true' && steps.seen.outputs.n == '0') || inputs.force
         run: >
           python3 -u scan.py --record --slate ${{ steps.gate.outputs.date }}
           --minutes ${{ inputs.minutes || '340' }}

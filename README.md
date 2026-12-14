@@ -258,7 +258,7 @@ whether one ever opens, and whether it lasts longer than one 15s poll. That
 needs a full slate recorded through tip-off, which is what `--record` is for.
 
 **Recording without a laptop.** `.github/workflows/record-slate.yml` runs the
-recorder on GitHub's machines. Five triggers a day (16:37–23:37 UTC) each run
+recorder on GitHub's machines. Hourly triggers (10:17am–11:17pm ET) each run
 a ~30s pre-check (`scan.py --gate 120`) and record only if a game tips within
 two hours or is in progress. The recording stops when every game on the slate
 is 3h past tip, and a slate that outlasts the 6h job limit continues in a
@@ -269,8 +269,10 @@ gh run download -R revalo2/hypo-bball --pattern 'arb-*' -D data/ci
 python3 scan.py --analyze --db data/ci/*/*.db
 ```
 
-A slate costs roughly 7–10 runner-hours, so a private repo's free 2,000
-minutes a month cover about three or four slates. `gh workflow disable
+The schedule fires hourly from 10am to 11pm ET because GitHub drops
+scheduled runs without warning; once a date has a recording, later triggers
+that day skip. If a night is missed anyway, `gh workflow run record-slate.yml`
+starts one by hand. The repo is public, so runner minutes are free. `gh workflow disable
 record-slate.yml` stops it once there is enough data.
 
 **What the pair does not protect against:** a game cancelled outright settles
