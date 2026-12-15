@@ -21,6 +21,13 @@ Note that this is Polymarket *US* (gateway.polymarket.us), not the
 international clob.polymarket.com this repo recorded earlier. The
 international venue cannot be traded from the US, so its prices are not
 opportunities for us.
+
+Polymarket US's public gateway is behind a CDN that caches each book for up to
+30s (`cache-control: max-age=30`), so a book fetched now may show the market
+as it was half a minute ago. Kalshi's is not cached. Each Game therefore
+carries `quoted`: the moment its book was true, which is the fetch time less
+the cache's `age` header. A cross-venue gap means something only when both
+books were true at about the same moment.
 """
 
 import datetime as dt
@@ -44,16 +51,25 @@ MONTHS = {m: i for i, m in enumerate(
 _last = {}
 
 
-def _get(base, path, params=None, min_gap=0.06):
+def _get(base, path, params=None, min_gap=0.06, quoted=False):
     """GET with per-host pacing and a retry on 429/5xx. Kalshi's public tier
-    allows ~20 reads/s; 0.06s keeps us well under it."""
+    allows ~20 reads/s; 0.06s keeps us well under it. With quoted=True,
+    return (data, when the response was true): the fetch time less however
+    long a cache in between had held it."""
     gap = time.time() - _last.get(base, 0)
     if gap < min_gap:
         time.sleep(min_gap - gap)
     for attempt in range(3):
         try:
             _last[base] = time.time()
-            return lf._json(base + path, params, ua=UA, timeout=20)
+            if not quoted:
+                return lf._json(base + path, params, ua=UA, timeout=20)
+            data, hdr = lf._json(base + path, params, ua=UA, timeout=20, headers=True)
+            try:
+                age = float(hdr.get("Age") or 0)
+            except ValueError:
+                age = 0.0
+            return data, time.time() - age
         except urllib.error.HTTPError as e:
             if e.code == 429 or e.code >= 500:
                 time.sleep(1.5 * (attempt + 1))
@@ -75,6 +91,7 @@ class Game:
         self.rules = rules
         self.start = start          # ISO UTC tip-off, when the venue states it
         self.ladders = {away: [], home: []}   # team -> [(price, qty, leg)] ascending
+        self.quoted = None          # epoch seconds at which the books were true
 
     @property
     def key(self):
@@ -115,8 +132,12 @@ def kalshi_games(dates=None):
         any_m = next(iter(mk.values()))
         g = Game("kalshi", date, away, home, ev["event_ticker"],
                  any_m.get("rules_primary", "") + "\n" + any_m.get("rules_secondary", ""))
-        books = {t: _get(KALSHI, f"/markets/{m['ticker']}/orderbook")["orderbook_fp"]
-                 for t, m in mk.items()}
+        books, when = {}, []
+        for t, m in mk.items():
+            data, q = _get(KALSHI, f"/markets/{m['ticker']}/orderbook", quoted=True)
+            books[t] = data["orderbook_fp"]
+            when.append(q)
+        g.quoted = min(when)
         for team, other in ((away, home), (home, away)):
             lad = []
             # YES on this team's market: lift the NO bids there.
@@ -177,7 +198,8 @@ def pmus_games(dates=None):
 
         g = Game("pmus", date, away, home, mkt["slug"], mkt.get("description", ""),
                  start=ev.get("startTime"))
-        book = _get(PMUS, f"/markets/{mkt['slug']}/book")["marketData"]
+        data, g.quoted = _get(PMUS, f"/markets/{mkt['slug']}/book", quoted=True)
+        book = data["marketData"]
         offers = sorted((_px(l) for l in book.get("offers") or []), key=lambda x: x[0])
         bids = sorted((_px(l) for l in book.get("bids") or []), key=lambda x: -x[0])
         g.ladders[long_team] = [(p, q, f"BUY {mkt['slug']}") for p, q in offers[:DEPTH]]

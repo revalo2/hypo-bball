@@ -275,6 +275,21 @@ that day skip. If a night is missed anyway, `gh workflow run record-slate.yml`
 starts one by hand. The repo is public, so runner minutes are free. `gh workflow disable
 record-slate.yml` stops it once there is enough data.
 
+**Polymarket US's public books are up to 30s old.** The gateway sits behind
+a CDN that caches each book (`cache-control: max-age=30`); Kalshi's is not
+cached. The first full slate (14 Dec, 11 games) showed no gap at all before
+tip-off, and during games a headline "226 episodes, $78k". That headline was
+the cache: half the live Polymarket US polls were byte-identical to the one
+15s earlier, and nearly all the large gaps were Kalshi moving at the end of a
+game while Polymarket US still showed the cached price (Brooklyn at Detroit:
+Kalshi 0.97, Polymarket US still 0.51). The recorder now stores when each
+book was true (fetch time less the cache's `Age` header), and `--analyze`
+drops cross-venue gaps whose two quotes are more than `--max-skew` seconds
+apart (default 3). Recordings from before this have no quote times, so for
+them the analysis drops only books unchanged since the previous poll, which is
+a weaker guess. Seeing live gaps reliably needs Polymarket US's keyed API or
+websocket, which is not cached.
+
 **What the pair does not protect against:** a game cancelled outright settles
 at a "fair price" on both venues, not $1, and their wording differs. Capital
 sits on both venues until settlement. Kalshi rounds fills to your balance

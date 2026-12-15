@@ -99,6 +99,27 @@ def test_slate_over():
     assert scan.slate_over({}, 3.0, now)            # everything settled and delisted
 
 
+def test_quote_skew():
+    import math
+    import sqlite3
+    import scan
+
+    db = sqlite3.connect(":memory:")
+    db.executescript(scan.SCHEMA)
+    g = "2026-12-14:BKN@DET"
+    # Polymarket US served the same cached book on cycles 1 and 2, then a new one.
+    for c, lv in ((1, "[[0.51, 100]]"), (2, "[[0.51, 100]]"), (3, "[[0.80, 50]]")):
+        db.execute("INSERT INTO book VALUES (?,?,?,?,?)", (c, g, "pmus", "BKN", lv))
+    skew, exact = scan.quote_skew(db)            # no quote times: the fallback guess
+    assert exact == 0 and skew[(2, g)] == math.inf and skew[(3, g)] == 0.0
+    # With quote times, the gap between the venues is what counts.
+    db.executemany("INSERT INTO quote VALUES (?,?,?,?)",
+                   [(2, g, "kalshi", 100.0), (2, g, "pmus", 99.0),
+                    (3, g, "kalshi", 115.0), (3, g, "pmus", 90.0)])
+    skew, exact = scan.quote_skew(db)
+    assert exact == 2 and skew[(2, g)] == 1.0 and skew[(3, g)] == 25.0
+
+
 if __name__ == "__main__":
     n = 0
     for name, fn in list(globals().items()):

@@ -20,6 +20,7 @@ import argparse
 import collections
 import datetime as dt
 import json
+import math
 import os
 import sqlite3
 import statistics
@@ -48,6 +49,8 @@ CREATE TABLE IF NOT EXISTS pair (
     cycle INTEGER, game TEXT, live INTEGER, venue_a TEXT, venue_b TEXT,
     gross REAL, top_edge REAL, contracts REAL, cost REAL, profit REAL
 );
+-- When each venue's books for a game were true (fetch time less cache age).
+CREATE TABLE IF NOT EXISTS quote (cycle INTEGER, game TEXT, venue TEXT, ts REAL);
 CREATE TABLE IF NOT EXISTS fair (
     ts REAL, game TEXT, team TEXT, p REAL, source TEXT, books INTEGER
 );
@@ -160,6 +163,7 @@ def record(path, minutes, every, odds_every, theta, dates, done_after=None):
                        (key, k.date, k.away, k.home, start_of(games), k.ref,
                         p.ref, k.rules, p.rules))
             for v, g in games.items():
+                db.execute("INSERT INTO quote VALUES (?,?,?,?)", (cyc, key, v, g.quoted))
                 for team, lad in g.ladders.items():
                     db.execute("INSERT INTO book VALUES (?,?,?,?,?)",
                                (cyc, key, v, team, json.dumps([l[:2] for l in lad])))
@@ -170,10 +174,11 @@ def record(path, minutes, every, odds_every, theta, dates, done_after=None):
                             r["top_edge"], r["contracts"], r["cost"], r["profit"]))
                 if r["contracts"] > 0:
                     hits += 1
+                    skew = games[r["venue_a"]].quoted - games[r["venue_b"]].quoted
                     print(f"  ARB {key} {r['venue_a']}:{r['team_a']} @ {r['px_a']:.2f} + "
                           f"{r['venue_b']}:{r['team_b']} @ {r['px_b']:.2f}  "
                           f"net {100 * r['top_edge']:.1f}c  {r['contracts']:.0f} ct  "
-                          f"${r['profit']:.2f}")
+                          f"${r['profit']:.2f}  quotes {abs(skew):.0f}s apart")
         if have_odds and t0 >= next_odds:
             try:
                 for gk, f in odds.fair_lines().items():
@@ -255,13 +260,40 @@ def load(paths):
         db.execute(f"INSERT INTO pair SELECT cycle + {off}, game, live, venue_a, venue_b, "
                    f"gross, top_edge, contracts, cost, profit FROM s{i}.pair")
         db.execute(f"INSERT INTO fair SELECT * FROM s{i}.fair")
+        if db.execute(f"SELECT 1 FROM s{i}.sqlite_master WHERE name='quote'").fetchone():
+            db.execute(f"INSERT INTO quote SELECT cycle + {off}, game, venue, ts "
+                       f"FROM s{i}.quote")
         db.execute(f"INSERT OR REPLACE INTO game SELECT * FROM s{i}.game")
         db.commit()
         db.execute(f"DETACH DATABASE s{i}")
     return db
 
 
-def analyze(paths, every):
+def quote_skew(db):
+    """(cycle, game) -> seconds between the moments the two venues' books were
+    true. Recordings made before the quote table existed fall back to a
+    guess: a Polymarket US book identical to its previous poll was served from
+    the CDN cache, so it counts as stale (inf); any other counts as fresh (0),
+    though it may still be up to 30s old. Returns (skews, exact cycles)."""
+    skew, pm = {}, collections.defaultdict(dict)
+    for c, g, t, lv in db.execute("SELECT cycle, game, team, levels FROM book "
+                                  "WHERE venue='pmus'"):
+        pm[(c, g)][t] = lv
+    for (c, g), b in pm.items():
+        skew[(c, g)] = math.inf if pm.get((c - 1, g)) == b else 0.0
+    q = collections.defaultdict(dict)
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='quote'").fetchone():
+        for c, g, v, ts in db.execute("SELECT cycle, game, venue, ts FROM quote"):
+            q[(c, g)][v] = ts
+    exact = 0
+    for k, d in q.items():
+        if len(d) > 1 and None not in d.values():
+            skew[k] = max(d.values()) - min(d.values())
+            exact += 1
+    return skew, exact
+
+
+def analyze(paths, every, max_skew):
     db = load(paths)
     ncyc, t0, t1 = db.execute("SELECT COUNT(*), MIN(ts), MAX(ts) FROM cycle").fetchone()
     if not ncyc:
@@ -270,15 +302,38 @@ def analyze(paths, every):
     ngame = db.execute("SELECT COUNT(DISTINCT game) FROM pair").fetchone()[0]
     print(f"{ncyc} cycles over {(t1 - t0) / 3600:.1f} h, {ngame} games\n")
 
+    # A cross-venue gap is real only if both books were true at about the same
+    # moment. Polymarket US's are cached for up to 30s, so most are not.
+    skew, exact = quote_skew(db)
+    rows, dropped, cross = [], collections.Counter(), collections.Counter()
+    for r in db.execute("SELECT cycle, game, live, venue_a, venue_b, gross, top_edge, "
+                        "contracts, profit FROM pair ORDER BY cycle").fetchall():
+        c, g, live, va, vb = r[:5]
+        if va == vb == "pmus":
+            continue                                  # one book, can never fire
+        if va != vb:
+            cross[live] += 1
+            if skew.get((c, g), math.inf) > max_skew:
+                dropped[live] += 1
+                continue
+        rows.append(r)
+    how = (f"quotes more than {max_skew:g}s apart" if exact else
+           "a Polymarket US book unchanged since the previous poll (this recording "
+           "predates quote times, so that is a guess, and what is kept may still "
+           "be up to 30s old)")
+    for live in sorted(cross):
+        print(f"{'live' if live else 'pre-game'}: dropped {dropped[live]:,} of "
+              f"{cross[live]:,} cross-venue observations for {how}")
+    print()
+
     print("Gap between the venues, top of book (gross = before fees, net = after):")
     print(f"{'pair':<16}{'state':<6}{'obs':>7}{'gross p50':>10}{'p95':>7}{'max':>7}"
           f"{'net max':>9}{'net>0':>8}")
-    for va, vb, live in db.execute("SELECT DISTINCT venue_a, venue_b, live FROM pair "
-                                   "ORDER BY 1, 2, 3").fetchall():
-        if va == vb == "pmus":
-            continue                                  # one book, can never fire
-        g, n = zip(*db.execute("SELECT gross, top_edge FROM pair WHERE venue_a=? AND "
-                               "venue_b=? AND live=?", (va, vb, live)).fetchall())
+    by = collections.defaultdict(list)
+    for r in rows:
+        by[(r[3], r[4], r[2])].append((r[5], r[6]))
+    for (va, vb, live), obs in sorted(by.items()):
+        g, n = zip(*obs)
         pos = sum(x > 0 for x in n)
         print(f"{va + '/' + vb:<16}{'live' if live else 'pre':<6}{len(g):>7}"
               f"{100 * pct(g, .5):>9.1f}c{100 * pct(g, .95):>6.1f}c{100 * max(g):>6.1f}c"
@@ -286,13 +341,13 @@ def analyze(paths, every):
 
     print("\nExecutable episodes (net > 0 at real depth), by pair:")
     ts_of = dict(db.execute("SELECT id, ts FROM cycle"))
-    allruns = []
-    for game, va, vb in db.execute("SELECT DISTINCT game, venue_a, venue_b FROM pair "
-                                   "WHERE contracts > 0").fetchall():
-        rows = [(c, ts_of[c], p, k, e) for c, p, k, e in db.execute(
-            "SELECT cycle, profit, contracts, top_edge FROM pair WHERE game=? AND "
-            "venue_a=? AND venue_b=? ORDER BY cycle", (game, va, vb))]
-        for r in episodes(rows, every):
+    allruns, series = [], collections.defaultdict(list)
+    for c, g, live, va, vb, gross, edge, k, p in rows:
+        series[(g, va, vb)].append((c, ts_of[c], p, k, edge))
+    for (game, va, vb), ser in series.items():
+        if not any(x[3] > 0 for x in ser):
+            continue
+        for r in episodes(ser, every):
             r.update(game=game, pair=f"{va}/{vb}")
             allruns.append(r)
     if not allruns:
@@ -309,7 +364,9 @@ def analyze(paths, every):
                   f"{r['contracts']:>8.0f} ct  ${r['profit']:>8.2f}  "
                   f"{r['last'] - r['first'] + every:>5.0f}s")
         print(f"  Episodes shorter than ~{every}s are invisible at this poll rate; "
-              f"they are also too short for a person to take.")
+              f"they are also too short for a person to take. Durations count only "
+              f"polls with fresh quotes on both venues, so gaps between those split "
+              f"episodes.")
 
     fair_rows = db.execute("SELECT ts, game, team, p, source FROM fair ORDER BY ts").fetchall()
     if fair_rows:
@@ -355,6 +412,9 @@ def main():
                     help="CI pre-check: is a game today tipping within MINUTES, or live?")
     ap.add_argument("--db", nargs="+", default=[DB],
                     help="recording(s); --analyze merges several")
+    ap.add_argument("--max-skew", type=float, default=3.0,
+                    help="analyze: drop cross-venue gaps whose quotes are further "
+                         "apart than this many seconds")
     ap.add_argument("--theta-kalshi", type=float, default=arb.THETA["kalshi"])
     ap.add_argument("--theta-pmus", type=float, default=arb.THETA["pmus"])
     a = ap.parse_args()
@@ -364,7 +424,7 @@ def main():
     if a.gate is not None:
         gate(a.gate, a.done_after)
     elif a.analyze:
-        analyze(a.db, a.every)
+        analyze(a.db, a.every, a.max_skew)
     elif a.record:
         if a.slate:
             date = dt.datetime.now(ET).date().isoformat() if a.slate == "today" else a.slate

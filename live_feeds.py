@@ -46,12 +46,14 @@ def _ssl_context():
 _SSL_CTX = None
 
 
-def _json(url, params=None, ua="Mozilla/5.0", timeout=15):
+def _json(url, params=None, ua="Mozilla/5.0", timeout=15, headers=False):
+    """GET and parse JSON; with headers=True, return (data, response headers)."""
     if params:
         url = f"{url}?{urllib.parse.urlencode(params, doseq=True)}"
     req = urllib.request.Request(url, headers={"User-Agent": ua})
     with urllib.request.urlopen(req, timeout=timeout, context=_ssl_context()) as resp:
-        return json.loads(resp.read().decode())
+        data = json.loads(resp.read().decode())
+        return (data, resp.headers) if headers else data
 
 
 def live_games(league):
