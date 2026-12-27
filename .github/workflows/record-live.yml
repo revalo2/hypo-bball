@@ -1,0 +1,93 @@
+# Time how long live Kalshi / Polymarket US gaps last (live.py), through each
+# night's slate. Same hourly triggers and pre-check as record-slate.yml; see
+# there for why. Skips until the repo has both secrets:
+#   gh secret set POLYMARKET_KEY_ID
+#   gh secret set POLYMARKET_SECRET_KEY
+# They reach only the step that records, which signs one stream handshake with
+# them and places no orders.
+#
+#   gh run download --pattern 'live-*' -D data/ci
+#   python3 live.py --analyze --db data/ci/live-*/*.db
+
+name: record-live
+
+on:
+  schedule:
+    - cron: "47 0-4,15-23 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: record-live
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read      # to see whether tonight is already recorded
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    outputs:
+      status: ${{ steps.rec.outputs.status }}
+      date: ${{ steps.gate.outputs.date }}
+    steps:
+      - id: key
+        env:
+          HAVE: ${{ secrets.POLYMARKET_KEY_ID != '' && secrets.POLYMARKET_SECRET_KEY != '' }}
+        run: |
+          echo "have=$HAVE" >> "$GITHUB_OUTPUT"
+          [ "$HAVE" = true ] || echo "::notice::No Polymarket US key in this repo's secrets yet, so nothing to record."
+      - uses: actions/checkout@v4
+      - id: gate
+        run: python3 scan.py --gate 120
+      - id: seen
+        if: steps.gate.outputs.go == 'true' && steps.key.outputs.have == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DATE: ${{ steps.gate.outputs.date }}
+        run: |
+          n=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" \
+                --jq ".artifacts[] | select(.name | startswith(\"live-$DATE-\")) | .name" | wc -l)
+          echo "live recordings of $DATE so far: $n"
+          echo "n=$n" >> "$GITHUB_OUTPUT"
+      - id: deps
+        if: steps.seen.outputs.n == '0'
+        run: python3 -m venv .ci && .ci/bin/pip install -q cryptography==51.0.1
+      - id: rec
+        if: steps.seen.outputs.n == '0'
+        env:
+          POLYMARKET_KEY_ID: ${{ secrets.POLYMARKET_KEY_ID }}
+          POLYMARKET_SECRET_KEY: ${{ secrets.POLYMARKET_SECRET_KEY }}
+          DATE: ${{ steps.gate.outputs.date }}
+        run: .ci/bin/python -u live.py --record --slate "$DATE" --minutes 335 --db "data/live-$DATE-1.db"
+      # A failed attempt is kept under another name, so a later trigger retries.
+      - if: always() && steps.rec.outcome != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.rec.outcome == 'success' && 'live' || 'failed-live' }}-${{ steps.gate.outputs.date }}-${{ github.run_id }}-1
+          path: data/*.db
+          if-no-files-found: ignore
+          retention-days: 90
+
+  continue:
+    needs: record
+    if: needs.record.outputs.status == 'time'
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    env:
+      DATE: ${{ needs.record.outputs.date }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m venv .ci && .ci/bin/pip install -q cryptography==51.0.1
+      - env:
+          POLYMARKET_KEY_ID: ${{ secrets.POLYMARKET_KEY_ID }}
+          POLYMARKET_SECRET_KEY: ${{ secrets.POLYMARKET_SECRET_KEY }}
+        run: .ci/bin/python -u live.py --record --slate "$DATE" --minutes 335 --db "data/live-$DATE-2.db"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-${{ needs.record.outputs.date }}-${{ github.run_id }}-2
+          path: data/*.db
+          if-no-files-found: ignore
+          retention-days: 90

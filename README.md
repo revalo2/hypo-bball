@@ -244,11 +244,12 @@ the other team means selling long at 1 − bid. Both venues key games by the
 ET date with the away team first. Five team codes differ (GS, NO, NY, PHO, SA).
 
 **Fees decide it.** Both charge the taker θ·p·(1−p) per contract. Kalshi's
-θ is 0.07 on sports series. Polymarket US is tiered on 30-day taker volume,
-from 0.095 under $10k down to 0.0695 at $250k. Defaults are the new-account
-rates; `--theta-kalshi` / `--theta-pmus` override them, and raw ladders are
+θ is 0.07 on sports series. Polymarket US charges API orders
+a flat 0.0695 (0.11 for a new account trading by hand in the app), and until
+31 Dec 2026 rebates 70% of it. Defaults are the API rates before the rebate;
+`--theta-kalshi` / `--theta-pmus` override them, and raw ladders are
 stored so the analysis can be redone at other rates. At a 50/50 game a
-new account pays about 4c a pair, so a 1c disagreement is nowhere near enough.
+taker pays about 3.5c a pair, so a 1c disagreement is nowhere near enough.
 
 **First read, 17 games pre-game, 13 Dec:** the two venues agreed to within a
 cent at the touch on every game. The best pair was still 2.4c short of an arb
@@ -266,7 +267,7 @@ second job. Recordings come back as run artifacts (kept 90 days):
 
 ```bash
 gh run download -R revalo2/hypo-bball --pattern 'arb-*' -D data/ci
-python3 scan.py --analyze --db data/ci/*/*.db
+python3 scan.py --analyze --db data/ci/arb-*/*.db
 ```
 
 The schedule fires hourly from 10am to 11pm ET because GitHub drops
@@ -289,6 +290,37 @@ apart (default 3). Recordings from before this have no quote times, so for
 them the analysis drops only books unchanged since the previous poll, which is
 a weaker guess. Seeing live gaps reliably needs Polymarket US's keyed API or
 websocket, which is not cached.
+
+**Nine nights later (16–25 Dec, 74 games).** Before tip-off: 15,062 checks
+with quotes within 3s of each other, and not one gap, even at the rebated fee
+(best −1.0c). During games: 81 gaps in 14,230 checks at the API fee, 138 at the
+rebated one, and only 1 of 76 (4 of 131) was still there at the next look,
+usually 30s later. So gaps are real but brief, and how brief decides
+everything.
+
+**Timing the live gaps (`live.py`).** It takes Polymarket US's books from its WebSocket, polls Kalshi's twice
+a second (uncached, no key), and writes down when every gap opens and closes
+with the books behind it. The analysis reports how long gaps last and how much
+is left if both orders land 0.25, 0.5, 1, 2 or 5 seconds after one opens. A
+halted market or a silent feed counts as no price, not as a gap. Below about a
+second a gap may only be Kalshi not having been polled yet.
+
+The WebSocket needs a Polymarket US API key: verify an account in the app, then
+create one at polymarket.us/developer. The docs describe no read-only option,
+so treat it as able to trade and leave the account unfunded. Put it in `.env`
+(gitignored) as `POLYMARKET_KEY_ID=` and `POLYMARKET_SECRET_KEY=`, then:
+
+```bash
+venv/bin/pip install -r requirements.txt     # adds cryptography, for signing
+venv/bin/python live.py --check              # is the key accepted?
+venv/bin/python live.py --record             # tonight's games, to data/live.db
+venv/bin/python live.py --analyze
+```
+
+`.github/workflows/record-live.yml` does it nightly once the repo has both as
+secrets (`gh secret set POLYMARKET_KEY_ID`, then `POLYMARKET_SECRET_KEY`), and
+skips until then. Fetch with `gh run download -R revalo2/hypo-bball --pattern
+'live-*' -D data/ci`.
 
 **What the pair does not protect against:** a game cancelled outright settles
 at a "fair price" on both venues, not $1, and their wording differs. Capital
@@ -366,5 +398,7 @@ season at 6,250 games is where the precision came from anyway.
 | `arb.py` | Taker fees and the depth walk that sizes a two-leg arb |
 | `odds.py` | Sportsbook lines, de-vigged, as a fair-value reference |
 | `scan.py` | Snapshot, record and analyze cross-venue gaps |
+| `live.py` | Time how long live gaps last, from Polymarket US's stream |
 | `test_arb.py` | The arb math and odds parsing against hand-worked cases |
+| `test_live.py` | The gap tracker, and a full recording against a fake server |
 | `live_feeds.py`, `wsclient.py`, `polymarket.py`, `db.py` | From `poly_bot`, unchanged except the SSL fix |

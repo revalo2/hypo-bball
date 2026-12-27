@@ -12,7 +12,7 @@
 #
 # Recordings come back as run artifacts, not commits (several MB per night):
 #   gh run download --pattern 'arb-*' -D data/ci
-#   python3 scan.py --analyze --db data/ci/*/*.db
+#   python3 scan.py --analyze --db data/ci/arb-*/*.db
 
 name: record-slate
 

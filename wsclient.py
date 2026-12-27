@@ -41,11 +41,11 @@ def _ssl_context():
 
 
 class WebSocketError(Exception):
-    pass
+    status = None       # HTTP status, when the handshake was refused
 
 
 class WebSocket:
-    def __init__(self, url, timeout=30):
+    def __init__(self, url, timeout=30, headers=None):
         u = urllib.parse.urlparse(url)
         secure = u.scheme == "wss"
         port = u.port or (443 if secure else 80)
@@ -65,7 +65,9 @@ class WebSocket:
                f"Upgrade: websocket\r\n"
                f"Connection: Upgrade\r\n"
                f"Sec-WebSocket-Key: {key}\r\n"
-               f"Sec-WebSocket-Version: 13\r\n\r\n")
+               f"Sec-WebSocket-Version: 13\r\n"
+               + "".join(f"{k}: {v}\r\n" for k, v in (headers or {}).items())
+               + "\r\n")
         self.sock.sendall(req.encode())
 
         resp = b""
@@ -76,9 +78,14 @@ class WebSocket:
             resp += chunk
         status = resp.split(b"\r\n", 1)[0].decode(errors="replace")
         if "101" not in status:
-            raise WebSocketError(f"handshake failed: {status}")
+            err = WebSocketError(f"handshake failed: {status}")
+            parts = status.split()
+            err.status = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else None
+            self.sock.close()
+            raise err
 
-        self._buf = b""
+        # The server may send its first frame along with the handshake.
+        self._buf = resp.split(b"\r\n\r\n", 1)[1]
         self.closed = False
 
     # ------------------------------------------------------------------ output
@@ -151,7 +158,7 @@ class WebSocket:
         # Reassemble continuation frames before returning.
         while not fin:
             nxt = self._recv_exact(2)
-            fin = bool(nxt[0] & 0x80)
+            op = nxt[0] & 0x0F
             ln = nxt[1] & 0x7F
             m2 = bool(nxt[1] & 0x80)
             if ln == 126:
@@ -162,6 +169,14 @@ class WebSocket:
             part = self._recv_exact(ln) if ln else b""
             if mk:
                 part = bytes(b ^ mk[i % 4] for i, b in enumerate(part))
+            if op >= OP_CLOSE:          # control frames may fall between fragments
+                if op == OP_PING:
+                    self._send_control(OP_PONG, part)
+                elif op == OP_CLOSE:
+                    self.closed = True
+                    raise WebSocketError("server closed connection")
+                continue
+            fin = bool(nxt[0] & 0x80)
             payload += part
 
         if opcode in (OP_TEXT, OP_CONT):

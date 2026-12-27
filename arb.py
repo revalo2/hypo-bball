@@ -7,12 +7,16 @@ taker fee on each leg, which both venues charge as
 
     fee per contract = theta * p * (1 - p)
 
-so it peaks at 50c and vanishes at the extremes. Defaults are the rates a new
-account pays (the worst case), and are overridable from the command line:
+so it peaks at 50c and vanishes at the extremes. Defaults are what an account
+trading through the APIs pays, and are overridable from the command line:
 
-  Kalshi         theta 0.07   (sports series carry fee multiplier 1)
-  Polymarket US  theta 0.095  (below $10k of 30-day taker volume; it steps
-                               down to 0.0695 at $250k)
+  Kalshi         theta 0.07    (sports series carry fee multiplier 1)
+  Polymarket US  theta 0.0695  (flat for API orders, docs.polymarket.us/fees,
+                                read 26 Dec 2026; by hand in the app a new
+                                account pays 0.11)
+
+Until 31 Dec 2026 Polymarket US also rebates 70% of API taker fees, paid daily,
+which makes its effective theta 0.0209 (PMUS_REBATED).
 
 A top-of-book number is not an opportunity: the size behind it is the other
 half. `walk` eats both ladders level by level while the *marginal* pair still
@@ -25,7 +29,8 @@ price on both venues -- not $1 -- so the pair is only riskless for games that
 are played.
 """
 
-THETA = {"kalshi": 0.07, "pmus": 0.095}
+THETA = {"kalshi": 0.07, "pmus": 0.0695}
+PMUS_REBATED = 0.0695 * 0.30
 
 
 def fee(theta, p):

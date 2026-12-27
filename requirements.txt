@@ -1,3 +1,4 @@
 nba_api
 pandas
 certifi
+cryptography

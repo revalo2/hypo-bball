@@ -92,6 +92,7 @@ class Game:
         self.start = start          # ISO UTC tip-off, when the venue states it
         self.ladders = {away: [], home: []}   # team -> [(price, qty, leg)] ascending
         self.quoted = None          # epoch seconds at which the books were true
+        self.markets = {}           # Kalshi: team -> ticker. Polymarket US: long/short -> team
 
     @property
     def key(self):
@@ -110,6 +111,27 @@ def _kalshi_side(book_side):
     """Kalshi book side -> [(price, qty)] best (highest) bid first."""
     lv = [(float(p), float(q)) for p, q in (book_side or [])]
     return sorted(lv, key=lambda x: -x[0])
+
+
+def kalshi_ladders(books, tickers, away, home):
+    """{team: orderbook_fp} for a game's two markets -> {team: buy ladder}."""
+    out = {}
+    for team, other in ((away, home), (home, away)):
+        lad = []
+        # YES on this team's market: lift the NO bids there.
+        for p, q in _kalshi_side(books[team].get("no_dollars"))[:DEPTH]:
+            lad.append((round(1 - p, 4), q, f"YES {tickers[team]}"))
+        # NO on the other team's market: lift the YES bids there.
+        for p, q in _kalshi_side(books[other].get("yes_dollars"))[:DEPTH]:
+            lad.append((round(1 - p, 4), q, f"NO {tickers[other]}"))
+        out[team] = sorted(lad, key=lambda x: x[0])
+    return out
+
+
+def kalshi_books(tickers):
+    """{ticker: orderbook_fp} for up to 100 markets in one uncached request."""
+    got = _get(KALSHI, "/markets/orderbooks", {"tickers": tickers})["orderbooks"]
+    return {b["ticker"]: b["orderbook_fp"] for b in got}
 
 
 def kalshi_games(dates=None):
@@ -138,15 +160,8 @@ def kalshi_games(dates=None):
             books[t] = data["orderbook_fp"]
             when.append(q)
         g.quoted = min(when)
-        for team, other in ((away, home), (home, away)):
-            lad = []
-            # YES on this team's market: lift the NO bids there.
-            for p, q in _kalshi_side(books[team].get("no_dollars"))[:DEPTH]:
-                lad.append((round(1 - p, 4), q, f"YES {mk[team]['ticker']}"))
-            # NO on the other team's market: lift the YES bids there.
-            for p, q in _kalshi_side(books[other].get("yes_dollars"))[:DEPTH]:
-                lad.append((round(1 - p, 4), q, f"NO {mk[other]['ticker']}"))
-            g.ladders[team] = sorted(lad, key=lambda x: x[0])
+        g.markets = {t: m["ticker"] for t, m in mk.items()}
+        g.ladders = kalshi_ladders(books, g.markets, away, home)
         out[g.key] = g
     return out
 
@@ -166,6 +181,18 @@ def _pmus_events():
 
 def _px(level):
     return float(level["px"]["value"]), float(level["qty"])
+
+
+def pmus_ladders(book, slug, long_team, short_team):
+    """A marketData book -> {team: buy ladder}. A market that is not open
+    (suspended, halted, settling) still shows its last book, but nothing in it
+    can be bought, so it yields empty ladders."""
+    if book.get("state", "MARKET_STATE_OPEN") != "MARKET_STATE_OPEN":
+        return {long_team: [], short_team: []}
+    offers = sorted((_px(l) for l in book.get("offers") or []), key=lambda x: x[0])
+    bids = sorted((_px(l) for l in book.get("bids") or []), key=lambda x: -x[0])
+    return {long_team: [(p, q, f"BUY {slug}") for p, q in offers[:DEPTH]],
+            short_team: [(round(1 - p, 4), q, f"SELL {slug}") for p, q in bids[:DEPTH]]}
 
 
 def pmus_games(dates=None):
@@ -199,12 +226,8 @@ def pmus_games(dates=None):
         g = Game("pmus", date, away, home, mkt["slug"], mkt.get("description", ""),
                  start=ev.get("startTime"))
         data, g.quoted = _get(PMUS, f"/markets/{mkt['slug']}/book", quoted=True)
-        book = data["marketData"]
-        offers = sorted((_px(l) for l in book.get("offers") or []), key=lambda x: x[0])
-        bids = sorted((_px(l) for l in book.get("bids") or []), key=lambda x: -x[0])
-        g.ladders[long_team] = [(p, q, f"BUY {mkt['slug']}") for p, q in offers[:DEPTH]]
-        g.ladders[short_team] = [(round(1 - p, 4), q, f"SELL {mkt['slug']}")
-                                 for p, q in bids[:DEPTH]]
+        g.markets = {"long": long_team, "short": short_team}
+        g.ladders = pmus_ladders(data["marketData"], mkt["slug"], long_team, short_team)
         out[g.key] = g
     return out
 
