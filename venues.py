@@ -128,6 +128,14 @@ def kalshi_ladders(books, tickers, away, home):
     return out
 
 
+def kalshi_yes_no(book, ticker, yes, no):
+    """One Kalshi market as a question of its own -> {yes: ladder, no: ladder}."""
+    return {yes: [(round(1 - p, 4), q, f"YES {ticker}")
+                  for p, q in _kalshi_side(book.get("no_dollars"))[:DEPTH]],
+            no: [(round(1 - p, 4), q, f"NO {ticker}")
+                 for p, q in _kalshi_side(book.get("yes_dollars"))[:DEPTH]]}
+
+
 def kalshi_books(tickers):
     """{ticker: orderbook_fp} for up to 100 markets in one uncached request."""
     got = _get(KALSHI, "/markets/orderbooks", {"tickers": tickers})["orderbooks"]

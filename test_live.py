@@ -18,9 +18,10 @@ import time
 
 import arb
 import live
+import markets
 import venues
 
-G = "2026-12-14:BKN@DET"
+G = "nba/2026-12-14:BKN@DET"
 SLUG = "aec-nba-bkn-det-2026-12-14"
 
 
@@ -35,7 +36,9 @@ def lad(away, home, qty=100):
 def tracker():
     db = sqlite3.connect(":memory:", check_same_thread=False)
     db.executescript(live.SCHEMA)
-    return live.Tracker(db, {G: 1000.0}), db
+    t = live.Tracker(db)
+    t.add(G, ("BKN", "DET"), 1000.0)
+    return t, db
 
 
 def test_gap_opens_and_closes():
@@ -94,10 +97,10 @@ def test_repricing_and_delay():
     ticks = [(10.0, [[0.50, 100]], [[0.40, 100]]), (11.5, [[0.50, 100]], [[0.47, 100]])]
     cheap = live.episodes(ticks, 14.0, 0.0, 0.0)
     assert len(cheap) == 1 and cheap[0]["end"] == 14.0
-    close(live.left_after(cheap[0], 0.0), 10.0, 1e-6)
-    close(live.left_after(cheap[0], 1.0), 10.0, 1e-6)
-    close(live.left_after(cheap[0], 2.0), 3.0, 1e-6)
-    close(live.left_after(cheap[0], 4.0), 0.0)
+    close(live.left_after(cheap[0], 0.0)[3], 10.0, 1e-6)
+    close(live.left_after(cheap[0], 1.0)[3], 10.0, 1e-6)
+    close(live.left_after(cheap[0], 2.0)[3], 3.0, 1e-6)
+    assert live.left_after(cheap[0], 4.0) is None
     # At real fees the 3c stretch no longer clears, so the gap is shorter.
     dear = live.episodes(ticks, 14.0, 0.07, 0.0695)
     assert len(dear) == 1 and dear[0]["end"] == 11.5
@@ -105,10 +108,10 @@ def test_repricing_and_delay():
     assert live.TRACK["pmus"] <= arb.THETA["pmus"] and live.TRACK["kalshi"] <= arb.THETA["kalshi"]
 
 
-def test_iso_epoch():
-    close(live.iso_epoch("1970-01-01T00:01:40.769921145Z"), 100.769921, 1e-6)
-    close(live.iso_epoch("1970-01-01T00:01:40Z"), 100.0)
-    assert live.iso_epoch(None) is None
+def test_epoch():
+    close(markets._epoch("1970-01-01T00:01:40.769921145Z"), 100.769921, 1e-6)
+    close(markets._epoch("1970-01-01T00:01:40Z"), 100.0)
+    assert markets._epoch(None) is None
 
 
 # ------------------------------------------- the stream, against a fake server
@@ -194,12 +197,9 @@ def new_key():
     return k.public_key(), base64.b64encode(raw + b"x" * 32).decode()
 
 
-def games():
-    k = venues.Game("kalshi", "2026-12-14", "BKN", "DET", "E", "")
-    k.markets = {"BKN": "T-BKN", "DET": "T-DET"}
-    p = venues.Game("pmus", "2026-12-14", "BKN", "DET", SLUG, "", start="2026-12-14T00:00:00Z")
-    p.markets = {"long": "DET", "short": "BKN"}
-    return {G: {"kalshi": k, "pmus": p}}
+def pair():
+    return markets.Pair("nba", "two", "2026-12-14", ("BKN", "DET"), 1000.0,
+                        {"BKN": "T-BKN", "DET": "T-DET"}, SLUG, "DET", "BKN = DET", 1.0)
 
 
 def test_record_end_to_end():
@@ -227,14 +227,14 @@ def test_record_end_to_end():
     srv = FakePmus(pub, script)
     srv.start()
     kbook = {"yes_dollars": [["0.4900", "500"]], "no_dollars": [["0.4900", "500"]]}
-    saved = live.find_games, venues.kalshi_books
-    live.find_games = lambda date: games()
+    saved = markets.discover, venues.kalshi_books
+    markets.discover = lambda now, ahead, failed=None: [pair()]
     venues.kalshi_books = lambda tickers: {t: kbook for t in tickers}
     path = os.path.join(tempfile.mkdtemp(), "live.db")
     try:
-        status = live.record(path, "2026-12-14", 7.5 / 60, 1e9, "kid", secret, srv.url)
+        status = live.record(path, 7.5 / 60, "kid", secret, srv.url)
     finally:
-        live.find_games, venues.kalshi_books = saved
+        markets.discover, venues.kalshi_books = saved
         done.set()
         srv.srv.close()
     assert status == "time" and srv.n == 2, (status, srv.n)
@@ -249,13 +249,40 @@ def test_record_end_to_end():
     live.analyze([path])
 
 
+def test_roster_adds_and_drops():
+    t, db = tracker()
+    t.drop(G, 0.0)
+    s = live.PmusStream(t, "kid", "")
+    ro = live.Roster(t, s)
+    saved = markets.discover
+    try:
+        markets.discover = lambda now, ahead, failed=None: [pair()]
+        assert ro.refresh() == (1, 0) and list(s.pairs) == [SLUG] and G in t.sides
+        def outage(now, ahead, failed=None):
+            failed.add("nba")
+            return []
+        markets.discover = outage                    # Kalshi down is not "game over"
+        assert ro.refresh() == (0, 0) and ro.pairs
+        t.update(G, "pmus", lad(0.51, 0.50), 1200.0)
+        t.update(G, "kalshi", lad(0.80, 0.21), 1200.1)
+        assert t.open
+        markets.discover = lambda now, ahead, failed=None: []
+        assert ro.refresh() == (0, 1) and not ro.pairs and not s.pairs and not t.open
+        t.update(G, "kalshi", lad(0.80, 0.21), 1200.6)   # a late answer is ignored
+        assert not t.open
+    finally:
+        markets.discover = saved
+    assert db.execute("SELECT closed_by FROM gap").fetchall() == [("over",)]
+
+
 def test_bad_key_is_fatal():
     pub, _ = new_key()
     _, other = new_key()
     srv = FakePmus(pub, lambda conn, n: None)
     srv.start()
     t, _ = tracker()
-    s = live.PmusStream(t, [games()[G]["pmus"]], "kid", other, srv.url)
+    s = live.PmusStream(t, "kid", other, srv.url)
+    s.follow([pair()])
     s.start()
     s.join(5)
     srv.srv.close()

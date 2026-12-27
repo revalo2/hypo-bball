@@ -12,6 +12,7 @@ import os
 import socket
 import ssl
 import struct
+import threading
 import urllib.parse
 
 OP_CONT, OP_TEXT, OP_BIN = 0x0, 0x1, 0x2
@@ -86,6 +87,7 @@ class WebSocket:
 
         # The server may send its first frame along with the handshake.
         self._buf = resp.split(b"\r\n\r\n", 1)[1]
+        self._out = threading.Lock()    # one thread may subscribe while another answers pings
         self.closed = False
 
     # ------------------------------------------------------------------ output
@@ -105,7 +107,8 @@ class WebSocket:
             header += struct.pack(">Q", n)
         header += mask
         header += bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
-        self.sock.sendall(bytes(header))
+        with self._out:
+            self.sock.sendall(bytes(header))
 
     def send_json(self, obj):
         self.send_text(json.dumps(obj))
@@ -115,7 +118,8 @@ class WebSocket:
         header = bytearray([0x80 | opcode, 0x80 | len(payload)])
         header += mask
         header += bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
-        self.sock.sendall(bytes(header))
+        with self._out:
+            self.sock.sendall(bytes(header))
 
     # ------------------------------------------------------------------- input
 

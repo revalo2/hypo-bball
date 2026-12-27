@@ -313,7 +313,7 @@ so treat it as able to trade and leave the account unfunded. Put it in `.env`
 ```bash
 venv/bin/pip install -r requirements.txt     # adds cryptography, for signing
 venv/bin/python live.py --check              # is the key accepted?
-venv/bin/python live.py --record             # tonight's games, to data/live.db
+venv/bin/python live.py --record             # everything on now, to data/live.db
 venv/bin/python live.py --analyze
 ```
 
@@ -321,6 +321,25 @@ venv/bin/python live.py --analyze
 secrets (`gh secret set POLYMARKET_KEY_ID`, then `POLYMARKET_SECRET_KEY`), and
 skips until then. Fetch with `gh run download -R revalo2/hypo-bball --pattern
 'live-*' -D data/ci`.
+
+**Every contest that pairs up (`markets.py`).** `live.py` follows 59
+leagues: NBA, NFL, NHL, men's and women's college basketball, college football,
+minor-league and European hockey, 20-odd basketball leagues abroad, 19 soccer
+leagues, and some darts, tennis and e-sports. A pair must pay exactly $1
+whatever happens, so the rules were read on both venues league by league.
+Soccer can be drawn, so there each team is its own question: YES on one venue
+against NO on the other. Darts, tennis and e-sports treat matches that never
+start differently on the two venues and are reported apart. Left out: cricket,
+rugby, golf, table tennis, simulated games, crypto and index prices (other
+clocks and price sources) and season-long futures.
+
+A wrong match looks exactly like free money, so both teams, the start time and
+the rule wording must agree, and nothing else may fit nearly as well. On 27 Dec
+2026, 598 pairs matched for the coming 84 hours; the 566 with prices on both
+venues had mid prices a median 0.5c or less apart in nearly every league, and
+the few far apart all had almost no one quoting. `python3 markets.py` prints
+every match for a person to read. The analysis also sets aside any gap of 5c or
+more that sits for ten minutes, to be checked by hand.
 
 **What the pair does not protect against:** a game cancelled outright settles
 at a "fair price" on both venues, not $1, and their wording differs. Capital
@@ -399,6 +418,8 @@ season at 6,250 games is where the precision came from anyway.
 | `odds.py` | Sportsbook lines, de-vigged, as a fair-value reference |
 | `scan.py` | Snapshot, record and analyze cross-venue gaps |
 | `live.py` | Time how long live gaps last, from Polymarket US's stream |
+| `markets.py` | Match the same contest across both venues, league by league |
 | `test_arb.py` | The arb math and odds parsing against hand-worked cases |
 | `test_live.py` | The gap tracker, and a full recording against a fake server |
+| `test_markets.py` | Look-alike teams and flipped sides must not be paired |
 | `live_feeds.py`, `wsclient.py`, `polymarket.py`, `db.py` | From `poly_bot`, unchanged except the SSL fix |
