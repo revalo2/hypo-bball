@@ -258,7 +258,9 @@ Polymarket US), so if a gap opens it can be taken at size. The open question is
 whether one ever opens, and whether it lasts longer than one 15s poll. That
 needs a full slate recorded through tip-off, which is what `--record` is for.
 
-**Recording without a laptop.** `.github/workflows/record-slate.yml` runs the
+**Recording without a laptop.** (Switched off 26 Dec 2026: `live.py`, below,
+covers the same games with fresher prices. `gh workflow enable
+record-slate.yml` turns it back on.) `.github/workflows/record-slate.yml` runs the
 recorder on GitHub's machines. Hourly triggers (10:17am–11:17pm ET) each run
 a ~30s pre-check (`scan.py --gate 120`) and record only if a game tips within
 two hours or is in progress. The recording stops when every game on the slate
