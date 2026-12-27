@@ -382,7 +382,7 @@ def record(path, date, minutes, done_after, key_id, secret, url=WS_URL):
 
 
 def check(key_id, secret, url=WS_URL, wait=20):
-    """Connect, wait for a book of every game listed, and say what came."""
+    """Listen for a while and say what came, game by game."""
     snap = {}
     for d in sorted(scan.horizon(3)):
         snap = scan.snapshot({d})
@@ -390,18 +390,32 @@ def check(key_id, secret, url=WS_URL, wait=20):
             break
     db = sqlite3.connect(":memory:", check_same_thread=False)
     db.executescript(SCHEMA)
-    tracker = Tracker(db, {})
+    tracker = Tracker(db, {k: iso_epoch(scan.start_of(g)) for k, g in snap.items()
+                           if scan.start_of(g)})
     stream = PmusStream(tracker, [g["pmus"] for g in snap.values()], key_id, secret, url)
+    kalshi = [g["kalshi"] for g in snap.values()]
     stream.start()
     end = time.time() + wait
-    while time.time() < end and not stream.fatal and len(tracker.books) < len(snap):
-        time.sleep(0.2)
+    while time.time() < end and not stream.fatal:
+        poll_kalshi(tracker, kalshi)
+        time.sleep(POLL)
     stream.close()
+    stream.join(5)
     if stream.fatal:
         print(stream.fatal)
         return False
-    n = len(tracker.books)
-    print(f"key accepted; books received for {n} of {len(snap)} games")
+    tracker.finish(time.time())
+    rows = db.execute("SELECT game, MAX(live), SUM(ok_s), SUM(pm_msgs), AVG(pm_lag), MAX(best) "
+                      "FROM health GROUP BY game").fetchall()
+    for game, live, ok, msgs, lag, best in rows:
+        print(f"  {game:<22}{'LIVE' if live else 'pre':<6}{msgs:>5} updates  both feeds good "
+              f"{ok:>4.0f}s" + (f"  {1000 * lag:>5.0f}ms old" if lag is not None else "")
+              + f"  best net {100 * best:+.1f}c")
+    for ts, venue, event in db.execute("SELECT * FROM feed"):
+        print(f"  {venue}: {event}")
+    n = sum(r[3] > 0 for r in rows)
+    print(f"Polymarket US books received for {n} of {len(snap)} games in {wait}s; "
+          f"{tracker.gaps} gaps")
     return n > 0
 
 

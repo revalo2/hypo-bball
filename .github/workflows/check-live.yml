@@ -1,0 +1,20 @@
+# Is the Polymarket US key working and are prices arriving? Takes about a
+# minute, records nothing, and can run beside a recording.
+name: check-live
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m venv .ci && .ci/bin/pip install -q cryptography==51.0.1
+      - env:
+          POLYMARKET_KEY_ID: ${{ secrets.POLYMARKET_KEY_ID }}
+          POLYMARKET_SECRET_KEY: ${{ secrets.POLYMARKET_SECRET_KEY }}
+        run: .ci/bin/python -u live.py --check
