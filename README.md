@@ -300,7 +300,12 @@ rebated one, and only 1 of 76 (4 of 131) was still there at the next look,
 usually 30s later. So gaps are real but brief, and how brief decides
 everything.
 
-**Timing the live gaps (`live.py`).** It takes Polymarket US's books from its WebSocket, polls Kalshi's twice
+**Timing the live gaps (`live.py`).** (Nightly recording switched off 29 Dec
+2026, with the answer: not worth trading. Over about 61 hours and 513 contests,
+96% of the 2,327 gaps in leagues with matching rules were gone within two
+seconds. At $1,000 a trade and the API fee, taking every one would have made at
+most $203 a second late, $67 two seconds late and $4 five seconds late. `gh
+workflow enable record-live.yml` turns it back on.) It takes Polymarket US's books from its WebSocket, polls Kalshi's twice
 a second (uncached, no key), and writes down when every gap opens and closes
 with the books behind it. The analysis reports how long gaps last and how much
 is left if both orders land 0.25, 0.5, 1, 2 or 5 seconds after one opens. A
